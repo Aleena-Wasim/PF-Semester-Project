@@ -15,7 +15,7 @@
 #include <iostream>  // for cout / cin
 #include <string>    // for string
 #include <cmath>     // for cos, sin, sqrt, etc.
-
+#include <cstdlib>
 using namespace std;
 
 
@@ -27,17 +27,18 @@ using namespace std;
 
 // Position of the player's car (x = horizontal, y = vertical).
 // (0, 0) is the bottom-left corner of the window.
-int carX = 400;
-int carY = 400;
-
+int gridX=110;
+int gridY=20;
 // The player's score (increases as the game progresses).
 int score = 0;
 
 // Controls which direction the demo car is moving.
 // true  -> moving left
 // false -> moving right
-bool movingLeft = true;
 
+int board[20][20];
+int taxiRow=19;
+int taxiCol=0;
 
 // ============================================================
 //  SetCanvasSize
@@ -57,40 +58,76 @@ void SetCanvasSize(int width, int height) {
 }
 
 
-// ============================================================
-//  drawCar
-//
-//  Draws the player's car as a white square at (carX, carY).
-//  To change the car's appearance, modify what's inside here.
-// ============================================================
-void drawCar() {
-    DrawSquare(carX, carY, 20, colors[WHITE]);
-}
+void initializeBoard()
+{
+    for(int i=0;i<20;i++)
+    {
+        for(int j=0;j<20;j++)
+        {
+            int random=GetRandInRange(0,99);
 
-
-// ============================================================
-//  moveDemoCar
-//
-//  Automatically bounces the car left and right across the
-//  screen to demonstrate the Timer function.
-//  This is just an example – you can replace it with your
-//  own movement logic.
-// ============================================================
-void moveDemoCar() {
-    if (movingLeft) {
-        carX -= 10;             // move left by 10 pixels
-        if (carX < 100) {
-            movingLeft = false; // reverse direction at the left edge
-        }
-    } else {
-        carX += 10;             // move right by 10 pixels
-        if (carX > 900) {
-            movingLeft = true;  // reverse direction at the right edge
+            if(random<35)
+                board[i][j]=1;
+            else
+                board[i][j]=0;
         }
     }
+
+    // Keep all four edges clear so the corners are connected
+    for(int i=0;i<20;i++)
+    {
+        board[0][i]=0;
+        board[19][i]=0;
+        board[i][0]=0;
+        board[i][19]=0;
+    }
+
+    // Keep the taxi's starting area clear
+    board[0][0]=0;
+    board[0][1]=0;
+    board[1][0]=0;
+    board[1][1]=0;
+    board[19][0]=0;
+board[19][1]=0;
+board[18][0]=0;
+board[18][1]=0;
 }
 
+void drawTaxi()
+{
+    int x=gridX+taxiCol*40;
+    int y=gridY+taxiRow*40;
 
+    float yellow[]={1.0,0.75,0.0};
+    float blue[]={0.1,0.2,0.4};
+    float light[]={1.0,1.0,0.5};
+    float red[]={1.0,0.0,0.0};
+
+    // Car body
+    DrawSquare(x+12,y+4,16,yellow);
+    DrawSquare(x+12,y+12,16,yellow);
+    DrawSquare(x+12,y+20,16,yellow);
+
+    // Wheels
+    DrawSquare(x+6,y+8,6,colors[BLACK]);
+    DrawSquare(x+28,y+8,6,colors[BLACK]);
+    DrawSquare(x+6,y+26,6,colors[BLACK]);
+    DrawSquare(x+28,y+26,6,colors[BLACK]);
+
+    // Front windshield
+    DrawSquare(x+14,y+7,12,blue);
+
+    // Back window
+    DrawSquare(x+16,y+25,8,blue);
+
+    // Front headlights
+    DrawSquare(x+12,y+3,5,light);
+    DrawSquare(x+23,y+3,5,light);
+
+    // Back lights
+    DrawSquare(x+12,y+32,4,red);
+    DrawSquare(x+24,y+32,4,red);
+}
 // ============================================================
 //  GameDisplay
 //
@@ -110,45 +147,27 @@ void GameDisplay() {
     glClearColor(0.0, 0.0, 0.0, 1.0);
     glClear(GL_COLOR_BUFFER_BIT);   // apply the background color
 
-    // --- Draw game objects ---
+ 
+  // Display the player's score in the top-left area
+   DrawString(110, 825, "Score = " + Num2Str(score), colors[MISTY_ROSE]);
 
-    // A red square near the bottom center (x=400, y=20, size=40)
-    DrawSquare(400, 20, 40, colors[RED]);
-
-    // A green square in the middle area
-    DrawSquare(250, 250, 20, colors[GREEN]);
-
-    // Display the player's score in the top-left area
-    DrawString(50, 800, "Score = " + Num2Str(score), colors[MISTY_ROSE]);
-
-    // A triangle: three corner points, then a color
-    DrawTriangle(300, 450,   // vertex 1 (x1, y1)
-                 340, 450,   // vertex 2 (x2, y2)
-                 320, 490,   // vertex 3 (x3, y3)
-                 colors[MISTY_ROSE]);
-
-    // A vertical line from (550, 50) to (550, 480) with thickness 10
-    DrawLine(550, 50, 550, 480, 10, colors[MISTY_ROSE]);
-
-    // Three red circles in a row (like traffic lights or lives)
-    DrawCircle(50, 670, 10, colors[RED]);
-    DrawCircle(70, 670, 10, colors[RED]);
-    DrawCircle(90, 670, 10, colors[RED]);
-
-    // Some rounded rectangles – (x, y, width, height, color, corner_radius)
-    DrawRoundRect(500, 200,  50, 100, colors[DARK_SEA_GREEN],   70);
-    DrawRoundRect(100, 200, 100,  50, colors[DARK_OLIVE_GREEN],  20);
-    DrawRoundRect(100, 100,  50, 100, colors[DARK_OLIVE_GREEN],  30);
-    DrawRoundRect(200, 100, 100,  50, colors[LIME_GREEN],        40);
-    DrawRoundRect(350, 100, 100,  50, colors[LIME_GREEN],        20);
-
-    // Draw the player's car
-    drawCar();
-
-    // Show everything on screen (do not remove this line)
-    glutSwapBuffers();
+  
+ for(int i=0;i<20;i++)
+{
+    for(int j=0;j<20;j++)
+    {
+        if(board[i][j]==0)
+            DrawSquare(gridX+j*40,gridY+i*40,40,colors[WHITE]);
+        else
+            DrawSquare(gridX+j*40,gridY+i*40,40,colors[BLACK]);
+    }
 }
 
+drawTaxi();
+    // Show everything on screen (do not remove this line)
+    glutSwapBuffers();
+
+}   
 
 // ============================================================
 //  NonPrintableKeys
@@ -159,23 +178,34 @@ void GameDisplay() {
 //  key  -> which key was pressed (e.g. GLUT_KEY_LEFT)
 //  x, y -> mouse position when the key was pressed (pixels)
 // ============================================================
-void NonPrintableKeys(int key, int x, int y) {
 
-    if (key == GLUT_KEY_LEFT) {
-        carX -= 10;         // move car left
-    }
-    else if (key == GLUT_KEY_RIGHT) {
-        carX += 10;         // move car right
-    }
-    else if (key == GLUT_KEY_UP) {
-        carY += 10;         // move car up
-    }
-    else if (key == GLUT_KEY_DOWN) {
-        carY -= 10;         // move car down
+
+void NonPrintableKeys(int key,int x,int y)
+{
+    int newRow=taxiRow;
+    int newCol=taxiCol;
+
+  if(key==GLUT_KEY_UP)
+    newRow++;
+else if(key==GLUT_KEY_DOWN)
+    newRow--;
+else if(key==GLUT_KEY_RIGHT)
+    newCol++;
+else if(key==GLUT_KEY_LEFT)
+    newCol--;
+
+    if(newRow>=0 && newRow<20 && newCol>=0 && newCol<20)
+    {
+        if(board[newRow][newCol]==0)
+        {
+            taxiRow=newRow;
+            taxiCol=newCol;
+        }
     }
 
-    glutPostRedisplay();    // redraw the screen after the key press
+    glutPostRedisplay();
 }
+
 
 
 // ============================================================
@@ -194,10 +224,6 @@ void PrintableKeys(unsigned char key, int x, int y) {
         exit(0);
     }
 
-    // Press 'b' or 'B' to place a bomb (placeholder – add your logic here)
-    if (key == 'b' || key == 'B') {
-        cout << "Bomb placed at (" << carX << ", " << carY << ")" << endl;
-    }
 
     glutPostRedisplay();    // redraw the screen after the key press
 }
@@ -220,8 +246,7 @@ void PrintableKeys(unsigned char key, int x, int y) {
 // ============================================================
 void Timer(int unused) {
 
-    // Move the demo car back and forth automatically
-    moveDemoCar();
+   
 
     // Schedule the next Timer call (100 ms = 0.1 seconds from now)
     glutTimerFunc(100, Timer, 0);
@@ -300,7 +325,7 @@ int main(int argc, char* argv[]) {
     int windowHeight = 840;
 
     InitRandomizer();                              // seed the random number generator
-
+    initializeBoard();
     glutInit(&argc, argv);                         // initialize the graphics library
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);  // use double-buffering for smooth animation
     glutInitWindowPosition(50, 50);                // position of the window on screen
