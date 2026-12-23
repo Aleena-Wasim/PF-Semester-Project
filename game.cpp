@@ -53,6 +53,12 @@ bool destinationActive=false;
 
 // Index of the passenger currently being delivered.
 int passengerIndex=-1;
+bool isYellow=true;
+bool taxiSelected=false;
+int carCount=3;
+int* carRow=new int[carCount];
+int* carCol=new int[carCount];
+int* carDirection=new int[carCount];
 // ============================================================
 //  SetCanvasSize
 //
@@ -147,88 +153,107 @@ void initializePassengers()
         }
     }
 }
+void initializeCars()
+{
+    for(int i=0;i<carCount;i++)
+    {
+        bool valid=false;
 
+        while(!valid)
+        {
+            carRow[i]=GetRandInRange(1,18);
+            carCol[i]=GetRandInRange(1,18);
 
+            valid=true;
+
+            if(board[carRow[i]][carCol[i]]!=0)
+                valid=false;
+
+            if(carRow[i]==taxiRow && carCol[i]==taxiCol)
+                valid=false;
+
+            for(int j=0;j<3;j++)
+            {
+                if(carRow[i]==passengerRow[j] && carCol[i]==passengerCol[j])
+                    valid=false;
+            }
+
+            for(int j=0;j<i;j++)
+            {
+                if(carRow[i]==carRow[j] && carCol[i]==carCol[j])
+                    valid=false;
+            }
+        }
+
+        carDirection[i]=GetRandInRange(0,3);
+    }
+}
 void drawTaxi()
 {
     int x=gridX+taxiCol*40;
     int y=gridY+taxiRow*40;
 
-    float yellow[]={1.0,0.75,0.0};
-    float blue[]={0.1,0.2,0.4};
-    float light[]={1.0,1.0,0.5};
-    float red[]={1.0,0.0,0.0};
+    float yellow[]={1.0,0.85,0.0};
+    float* color;
 
-    // Car body
-    DrawSquare(x+12,y+4,16,yellow);
-    DrawSquare(x+12,y+12,16,yellow);
-    DrawSquare(x+12,y+20,16,yellow);
+    if(isYellow)
+        color=yellow;
+    else
+        color=colors[RED];
 
-    // Wheels
-    DrawSquare(x+6,y+8,6,colors[BLACK]);
-    DrawSquare(x+28,y+8,6,colors[BLACK]);
-    DrawSquare(x+6,y+26,6,colors[BLACK]);
-    DrawSquare(x+28,y+26,6,colors[BLACK]);
+    DrawRectangle(x+3,y+10,30,12,color);
+    DrawRectangle(x+9,y+21,18,8,color);
+    DrawRectangle(x+12,y+22,5,5,colors[LIGHT_CYAN]);
+    DrawRectangle(x+19,y+22,5,5,colors[LIGHT_CYAN]);
+    DrawCircle(x+10,y+9,5,colors[BLACK]);
+    DrawCircle(x+26,y+9,5,colors[BLACK]);
+    DrawRectangle(x+14,y+29,8,5,colors[BLACK]);
 
-    // Front windshield
-    DrawSquare(x+14,y+7,12,blue);
-
-    // Back window
-    DrawSquare(x+16,y+25,8,blue);
-
-    // Front headlights
-    DrawSquare(x+12,y+3,5,light);
-    DrawSquare(x+23,y+3,5,light);
-
-    // Back lights
-    DrawSquare(x+12,y+32,4,red);
-    DrawSquare(x+24,y+32,4,red);
+    if(carryingPassenger)
+        DrawCircle(x+14,y+24,3,colors[BLACK]);
+}
+void drawCar(int x,int y,float* color)
+{
+    DrawRectangle(x+3,y+10,30,12,color);
+    DrawRectangle(x+9,y+21,18,8,color);
+    DrawRectangle(x+12,y+22,5,5,colors[LIGHT_CYAN]);
+    DrawRectangle(x+19,y+22,5,5,colors[LIGHT_CYAN]);
+    DrawCircle(x+10,y+9,5,colors[BLACK]);
+    DrawCircle(x+26,y+9,5,colors[BLACK]);
 }
 
+void drawCars()
+{
+    float carColors[3][3]={
+        {0.1,0.3,0.9},
+        {0.0,0.7,0.9},
+        {0.55,0.2,0.7}
+    };
 
+    for(int i=0;i<carCount;i++)
+    {
+        int x=gridX+carCol[i]*40;
+        int y=gridY+carRow[i]*40;
+
+        drawCar(x,y,carColors[i%3]);
+    }
+}
 void drawPassengers()
 {
     for(int i=0;i<3;i++)
     {
-        if(passengerRow[i]==-1)
-           continue;
-        int x=gridX+passengerCol[i]*40;
-        int y=gridY+passengerRow[i]*40;
-
-        glColor3f(0.0,0.0,0.0);
-
-        // Head
-        glBegin(GL_POLYGON);
-        for(int j=0;j<12;j++)
+        if(passengerRow[i]!=-1)
         {
-            float angle=2*3.14159*j/12;
-            glVertex2f(x+20+4*cos(angle),y+29+4*sin(angle));
+            int x=gridX+passengerCol[i]*40;
+            int y=gridY+passengerRow[i]*40;
+
+            DrawCircle(x+20,y+29,5,colors[BLACK]);
+            DrawLine(x+20,y+24,x+20,y+13,2,colors[BLACK]);
+            DrawLine(x+20,y+20,x+10,y+16,2,colors[BLACK]);
+            DrawLine(x+20,y+20,x+30,y+16,2,colors[BLACK]);
+            DrawLine(x+20,y+13,x+13,y+5,2,colors[BLACK]);
+            DrawLine(x+20,y+13,x+27,y+5,2,colors[BLACK]);
         }
-        glEnd();
-
-        // Body, arms and legs
-        glLineWidth(2.0);
-        glBegin(GL_LINES);
-
-        // Body
-        glVertex2f(x+20,y+25);
-        glVertex2f(x+20,y+13);
-
-        // Arms
-        glVertex2f(x+20,y+21);
-        glVertex2f(x+12,y+17);
-
-        glVertex2f(x+20,y+21);
-        glVertex2f(x+28,y+17);
-
-        // Legs
-        glVertex2f(x+20,y+13);
-        glVertex2f(x+13,y+5);
-
-        glVertex2f(x+20,y+13);
-        glVertex2f(x+27,y+5);
-
-        glEnd();
     }
 }
 void drawDestination()
@@ -255,36 +280,47 @@ void drawDestination()
 //
 //  To add new objects, call drawing functions from util.h here.
 // ============================================================
-void GameDisplay() {
+void GameDisplay()
+{
+    glClearColor(0.0,0.0,0.0,1.0);
+    glClear(GL_COLOR_BUFFER_BIT);
 
-    // --- Set background color (Red, Green, Blue, Alpha) ---
-    // All values are between 0.0 (dark) and 1.0 (bright).
-    // Currently set to solid black.
-    glClearColor(0.0, 0.0, 0.0, 1.0);
-    glClear(GL_COLOR_BUFFER_BIT);   // apply the background color
+    if(!taxiSelected)
+    {
+        DrawString(300,450,"Choose Taxi: Y = Yellow, R = Red",colors[WHITE]);
+        glutSwapBuffers();
+        return;
+    }
 
- 
-  // Display the player's score in the top-left area
-   DrawString(110, 825, "Score = " + Num2Str(score), colors[MISTY_ROSE]);
+    DrawString(110,825,"Score = "+Num2Str(score),colors[MISTY_ROSE]);
 
     for(int i=0;i<20;i++)
 {
     for(int j=0;j<20;j++)
     {
+        int x=gridX+j*40;
+        int y=gridY+i*40;
+
         if(board[i][j]==0)
-            DrawSquare(gridX+j*40,gridY+i*40,40,colors[WHITE]);
+            DrawSquare(x,y,40,colors[WHITE]);
         else
-            DrawSquare(gridX+j*40,gridY+i*40,40,colors[BLACK]);
+        {
+            DrawSquare(x,y,40,colors[BLACK]);
+
+            DrawSquare(x+8,y+8,7,colors[WHITE]);
+            DrawSquare(x+24,y+8,7,colors[WHITE]);
+            DrawSquare(x+8,y+24,7,colors[WHITE]);
+            DrawSquare(x+24,y+24,7,colors[WHITE]);
+        }
     }
 }
 
-drawPassengers();
-drawDestination();
-drawTaxi();
+    drawPassengers();
+    drawDestination();
+    drawCars();
+    drawTaxi();
 
-    // Show everything on screen (do not remove this line)
     glutSwapBuffers();
-
 }   
 
 // ============================================================
@@ -346,7 +382,19 @@ void spawnPassenger(int index)
         }
     }
 }
-
+void selectTaxi(unsigned char key)
+{
+    if(key=='y' || key=='Y')
+    {
+        isYellow=true;
+        taxiSelected=true;
+    }
+    else if(key=='r' || key=='R')
+    {
+        isYellow=false;
+        taxiSelected=true;
+    }
+}
 
 // ============================================================
 //  PrintableKeys
@@ -360,6 +408,12 @@ void spawnPassenger(int index)
 
 void PrintableKeys(unsigned char key,int x,int y)
 {
+    if(!taxiSelected)
+{
+    selectTaxi(key);
+    glutPostRedisplay();
+    return;
+}
     // Pick up passenger using SPACE
     if(key==32 && carryingPassenger==false)
     {
@@ -441,16 +495,34 @@ void PrintableKeys(unsigned char key,int x,int y)
 //  Do NOT remove the glutTimerFunc call at the bottom –
 //  it schedules the next Timer call.
 // ============================================================
-void Timer(int unused) {
+void Timer(int unused)
+{
+    for(int i=0;i<carCount;i++)
+    {
+        int nextRow=carRow[i];
+        int nextCol=carCol[i];
 
-   
+        if(carDirection[i]==0)
+            nextCol++;
+        else if(carDirection[i]==1)
+            nextCol--;
+        else if(carDirection[i]==2)
+            nextRow++;
+        else if(carDirection[i]==3)
+            nextRow--;
 
-    // Schedule the next Timer call (100 ms = 0.1 seconds from now)
-    glutTimerFunc(100, Timer, 0);
+        if(nextRow>=0 && nextRow<20 && nextCol>=0 && nextCol<20 && board[nextRow][nextCol]==0)
+        {
+            carRow[i]=nextRow;
+            carCol[i]=nextCol;
+        }
+        else
+            carDirection[i]=GetRandInRange(0,3);
+    }
 
-    glutPostRedisplay();    // redraw the screen after each timer tick
+    glutTimerFunc(300,Timer,0);
+    glutPostRedisplay();
 }
-
 
 // ============================================================
 //  MouseMoved
@@ -524,6 +596,7 @@ int main(int argc, char* argv[]) {
     InitRandomizer();                              // seed the random number generator
     initializeBoard();
     initializePassengers();
+    initializeCars();
     glutInit(&argc, argv);                         // initialize the graphics library
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);  // use double-buffering for smooth animation
     glutInitWindowPosition(50, 50);                // position of the window on screen
