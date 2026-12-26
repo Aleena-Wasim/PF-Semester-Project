@@ -10,11 +10,11 @@ The objective is to earn points by completing deliveries and following the game 
 ### Main Menu
 ![Main Menu](main-menu.jpeg)
 
-### Taxi Selection
-![Taxi Selection](Taxi-selection.jpeg)
-
 ### Leaderboard
 ![Leaderboard](leaderboard.jpeg)
+
+### Taxi Selection
+![Taxi Selection](Taxi-selection.jpeg)
 
 ### Gameplay
 ![Gameplay](game-output.jpeg)
