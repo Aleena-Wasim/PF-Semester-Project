@@ -1,4 +1,8 @@
 // ============================================================
+// Name:Aleena Wasim
+// Roll no:260201060
+// Class/Section: CS 07-A
+//
 //  game.cpp  –  Rush Hour Game
 //  Department of Computing
 //
