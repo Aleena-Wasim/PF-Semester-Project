@@ -5,6 +5,20 @@ Rush Hour is a single-player taxi game developed in C++ using OpenGL and FreeGLU
 
 The objective is to earn points by completing deliveries and following the game rules within the given time.
 
+## Screenshots
+
+### Main Menu
+![Main Menu](main-menu.jpeg)
+
+### Taxi Selection
+![Taxi Selection](Taxi-selection.jpeg)
+
+### Leaderboard
+![Leaderboard](leaderboard.jpeg)
+
+### Gameplay
+![Gameplay](game-output.jpeg)
+
 ## Features
 - Start menu and game interface.
 - Yellow, red or random taxi selection.
