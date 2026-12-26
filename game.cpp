@@ -19,66 +19,87 @@
 #include <fstream>
 using namespace std;
 
-
 // ============================================================
 //  GLOBAL VARIABLES
 //  Variables declared here are accessible from every function.
 //  Think of them as the "memory" of your game.
 // ============================================================
 
-// Position of the player's car (x = horizontal, y = vertical).
+// Bottom-left corner of the board.
 // (0, 0) is the bottom-left corner of the window.
 int gridX=40;
 int gridY=20;
+
 bool showMenu=true;
 bool showLeaderboard=false;
 bool enteringName=false;
 bool scoreSaved=false;
-// The player's score (increases as the game progresses).
-int score = 0;
 
-// Board information (0 = road, 1 = building).
+int score=0;
 int board[20][20];
 
-// Taxi position on the board.
 int taxiRow=19;
 int taxiCol=0;
 
-// Passenger positions.
-int passengerRow[3];
-int passengerCol[3];
+int passengerRow[5];    // 3 to 5 passengers
+int passengerCol[5];
 
-// Passenger pickup information.
 bool carryingPassenger=false;
 
-// Destination information.
 int destinationRow=-1;
 int destinationCol=-1;
 bool destinationActive=false;
 
-// Index of the passenger currently being delivered.
-int passengerIndex=-1;
 bool isYellow=true;
 bool taxiSelected=false;
+
 int carCount=3;
 int* carRow=new int[carCount];
 int* carCol=new int[carCount];
 int* carDirection=new int[carCount];
-bool carHitTaxi[3]={false,false,false};
+bool* carOvertaken=new bool[carCount];   // point already given for this car
+
+int carMoveInterval=16;   // cars move after this many timer calls
+int carMoveCounter=0;
+bool carsInitialized=false;
+
 const int TREE_COUNT=8;
 const int BOX_COUNT=8;
 
 int treeRow[TREE_COUNT],treeCol[TREE_COUNT];
 int boxRow[BOX_COUNT],boxCol[BOX_COUNT];
+
 int timeLeft=180;
 int timerCount=0;
+
 bool gameOver=false;
 bool gameWon=false;
+
 string playerName="Player";
+
 int deliveredCount=0;
 bool autoMode=false;
+
 string gameMessage="Pick up a passenger!";
+
+int lastMoveTime=0;          // for taxi speed
+int visited[20][20];         // boxes visited by auto mode
+
+int highScores[5];           // leaderboard arrays of size 5
+string highNames[5];
+int highCount=0;
+
 void resetGame();
+bool isObstacle(int row,int col);
+bool isMainRoad(int row,int col);
+bool hasFreeRoad(int row,int col);
+void spawnPassenger(int index);
+void generateDestination(int pickupRow,int pickupCol);
+void saveScore();
+void loadScores();           
+void clearVisited();         
+bool findNextMove(int targetRow,int targetCol,int &nextRow,int &nextCol);
+
 // ============================================================
 //  SetCanvasSize
 //
@@ -96,23 +117,53 @@ void SetCanvasSize(int width, int height) {
     glLoadIdentity();
 }
 
+// ============================================================
+// BOARD GENERATION
+// ============================================================
+
+// the middle rows/columns of each block
+bool isMiddle(int n)
+{
+    return n==4 || n==5 || n==9 || n==10 || n==14 || n==15;
+}
 
 void initializeBoard()
 {
+    // exactly 140 buildings (35% of 400)
+    int buildings=0;
+
+    // first a building in the middle of every block
     for(int i=0;i<20;i++)
     {
         for(int j=0;j<20;j++)
         {
-            int random=GetRandInRange(0,99);
+            board[i][j]=0;
 
-            if(random<35)
+            if(isMiddle(i) && isMiddle(j))
+            {
                 board[i][j]=1;
-            else
-                board[i][j]=0;
+                buildings++;
+            }
         }
     }
 
-    // Keep all four edges clear so the corners are connected
+    // then random buildings beside the main roads
+    while(buildings<140)
+    {
+        int r=GetRandInRange(0,20);
+        int c=GetRandInRange(0,20);
+
+        bool edge=(r==0 || r==19 || c==0 || c==19);
+        bool start=(r==18 && c==1);
+
+        if(board[r][c]==0 && !isMainRoad(r,c) && !edge && !start)
+        {
+            board[r][c]=1;
+            buildings++;
+        }
+    }
+
+    // Keep all four edges clear
     for(int i=0;i<20;i++)
     {
         board[0][i]=0;
@@ -121,16 +172,31 @@ void initializeBoard()
         board[i][19]=0;
     }
 
-    // Keep the taxi's starting area clear
-    board[0][0]=0;
-    board[0][1]=0;
-    board[1][0]=0;
-    board[1][1]=0;
+    // Create connected main roads
+    for(int i=0;i<20;i++)
+    {
+        board[2][i]=0;
+        board[7][i]=0;
+        board[12][i]=0;
+        board[17][i]=0;
+
+        board[i][2]=0;
+        board[i][7]=0;
+        board[i][12]=0;
+        board[i][17]=0;
+    }
+
+    // Taxi starting area
     board[19][0]=0;
     board[19][1]=0;
     board[18][0]=0;
     board[18][1]=0;
 }
+
+// ============================================================
+// ROAD CHECKING
+// ============================================================
+
 bool hasNearbyRoad(int row,int col)
 {
     if(row>0 && board[row-1][col]==0)
@@ -148,75 +214,37 @@ bool hasNearbyRoad(int row,int col)
     return false;
 }
 
-void initializePassengers()
+bool isMainRoad(int row,int col)
 {
-    for(int i=0;i<3;i++)
-    {
-        bool valid=false;
-
-        while(!valid)
-        {
-            passengerRow[i]=GetRandInRange(1,18);
-            passengerCol[i]=GetRandInRange(1,18);
-
-            valid=(board[passengerRow[i]][passengerCol[i]]==0 &&
-            hasNearbyRoad(passengerRow[i],passengerCol[i]) &&
-            !isObstacle(passengerRow[i],passengerCol[i]));
-
-            if(passengerRow[i]==taxiRow && passengerCol[i]==taxiCol)
-                valid=false;
-
-            for(int j=0;j<i;j++)
-            {
-                if(passengerRow[i]==passengerRow[j] &&
-                   passengerCol[i]==passengerCol[j])
-                    valid=false;
-            }
-
-            for(int j=0;j<carCount;j++)
-            {
-                if(passengerRow[i]==carRow[j] &&
-                   passengerCol[i]==carCol[j])
-                    valid=false;
-            }
-        }
-    }
+    return row==2 || row==7 || row==12 || row==17 ||
+           col==2 || col==7 || col==12 || col==17;
 }
-void initializeCars()
+
+bool hasFreeRoad(int row,int col)
 {
-    for(int i=0;i<carCount;i++)
-    {
-        bool valid=false;
+    if(row>0 && board[row-1][col]==0 &&
+       !isObstacle(row-1,col))
+        return true;
 
-        while(!valid)
-        {
-            carRow[i]=GetRandInRange(1,18);
-            carCol[i]=GetRandInRange(1,18);
+    if(row<19 && board[row+1][col]==0 &&
+       !isObstacle(row+1,col))
+        return true;
 
-            valid=true;
+    if(col>0 && board[row][col-1]==0 &&
+       !isObstacle(row,col-1))
+        return true;
 
-            if(board[carRow[i]][carCol[i]]!=0)
-                valid=false;
+    if(col<19 && board[row][col+1]==0 &&
+       !isObstacle(row,col+1))
+        return true;
 
-            if(carRow[i]==taxiRow && carCol[i]==taxiCol)
-                valid=false;
-
-            for(int j=0;j<3;j++)
-            {
-                if(carRow[i]==passengerRow[j] && carCol[i]==passengerCol[j])
-                    valid=false;
-            }
-
-            for(int j=0;j<i;j++)
-            {
-                if(carRow[i]==carRow[j] && carCol[i]==carCol[j])
-                    valid=false;
-            }
-        }
-
-        carDirection[i]=GetRandInRange(0,3);
-    }
+    return false;
 }
+
+// ============================================================
+// OBSTACLE CHECKING
+// ============================================================
+
 bool isObstacle(int row,int col)
 {
     for(int i=0;i<TREE_COUNT;i++)
@@ -233,13 +261,32 @@ bool isObstacle(int row,int col)
 
     return false;
 }
+
+// ============================================================
+// OBSTACLE GENERATION
+// ============================================================
+
 void initializeObstacles()
 {
+    // Clear old obstacle positions before making a new board
+    for(int i=0;i<TREE_COUNT;i++)
+    {
+        treeRow[i]=-1;
+        treeCol[i]=-1;
+    }
+
+    for(int i=0;i<BOX_COUNT;i++)
+    {
+        boxRow[i]=-1;
+        boxCol[i]=-1;
+    }
+
     for(int i=0;i<TREE_COUNT;i++)
     {
         bool valid=false;
+        int attempts=0;
 
-        while(!valid)
+        while(!valid && attempts<1000)
         {
             int r=GetRandInRange(1,19);
             int c=GetRandInRange(1,19);
@@ -249,31 +296,178 @@ void initializeObstacles()
             if(board[r][c]!=0)
                 valid=false;
 
+            if(isMainRoad(r,c))
+                valid=false;
+
             if(isObstacle(r,c))
                 valid=false;
 
             if(r==taxiRow && c==taxiCol)
                 valid=false;
-
-            for(int j=0;j<3;j++)
-            {
-                if(r==passengerRow[j] && c==passengerCol[j])
-                    valid=false;
-            }
 
             if(valid)
             {
                 treeRow[i]=r;
                 treeCol[i]=c;
             }
+
+            attempts++;
         }
     }
 
     for(int i=0;i<BOX_COUNT;i++)
     {
         bool valid=false;
+        int attempts=0;
 
-        while(!valid)
+        while(!valid && attempts<1000)
+        {
+            int r=GetRandInRange(1,19);
+            int c=GetRandInRange(1,19);
+
+            valid=true;
+
+            if(board[r][c]!=0)
+                valid=false;
+
+            if(isMainRoad(r,c))
+                valid=false;
+
+            if(isObstacle(r,c))
+                valid=false;
+
+            if(r==taxiRow && c==taxiCol)
+                valid=false;
+
+            if(valid)
+            {
+                boxRow[i]=r;
+                boxCol[i]=c;
+            }
+
+            attempts++;
+        }
+    }
+}
+
+// ============================================================
+// PASSENGER GENERATION
+// ============================================================
+
+void spawnPassenger(int index)
+{
+    if(index<0 || index>=5)          // no empty place (already 5)
+        return;
+
+    bool valid=false;
+    int attempts=0;
+
+    passengerRow[index]=-1;
+    passengerCol[index]=-1;
+
+    while(!valid && attempts<2000)
+    {
+        int r=GetRandInRange(1,19);
+        int c=GetRandInRange(1,19);
+
+        // passengers can wait on any road box
+       valid=(board[r][c]==0 &&
+       !isObstacle(r,c));
+
+        if(r==taxiRow && c==taxiCol)
+            valid=false;
+
+        if(destinationActive &&
+           r==destinationRow && c==destinationCol)
+            valid=false;
+
+        for(int i=0;i<5;i++)
+        {
+            if(i!=index &&
+               passengerRow[i]==r &&
+               passengerCol[i]==c)
+                valid=false;
+        }
+
+        // Check cars only after their positions have been initialized
+        if(carsInitialized)
+        {
+            for(int i=0;i<carCount;i++)
+            {
+                if(carRow[i]==r && carCol[i]==c)
+                    valid=false;
+            }
+        }
+
+        if(valid)
+        {
+            passengerRow[index]=r;
+            passengerCol[index]=c;
+        }
+
+        attempts++;
+    }
+}
+
+// an empty place in the passenger arrays, or -1
+int freeSlot()
+{
+    for(int i=0;i<5;i++)
+        if(passengerRow[i]==-1)
+            return i;
+
+    return -1;
+}
+
+int countPassengers()
+{
+    int count=0;
+
+    for(int i=0;i<5;i++)
+        if(passengerRow[i]!=-1)
+            count++;
+
+    return count;
+}
+
+
+void initializePassengers()
+{
+    for(int i=0;i<5;i++)
+    {
+        passengerRow[i]=-1;
+        passengerCol[i]=-1;
+    }
+
+    int amount=GetRandInRange(3,6);
+
+    for(int i=0;i<amount;i++)
+    {
+        spawnPassenger(i);
+
+        // Retry if a passenger could not be placed
+        if(passengerRow[i]==-1)
+        {
+            spawnPassenger(i);
+        }
+    }
+}
+
+
+// ============================================================
+// CAR GENERATION
+// ============================================================
+
+void initializeCars()
+{
+    carsInitialized=false;
+
+    for(int i=0;i<carCount;i++)
+    {
+        bool valid=false;
+        int attempts=0;
+
+        while(!valid && attempts<2000)
         {
             int r=GetRandInRange(1,19);
             int c=GetRandInRange(1,19);
@@ -286,23 +480,50 @@ void initializeObstacles()
             if(isObstacle(r,c))
                 valid=false;
 
-            if(r==taxiRow && c==taxiCol)
+            if(!isMainRoad(r,c))     // start on a main road
                 valid=false;
 
-            for(int j=0;j<3;j++)
+            if(abs(r-taxiRow)+abs(c-taxiCol)<4)   // not next to taxi
+                valid=false;
+
+            for(int j=0;j<5;j++)
             {
                 if(r==passengerRow[j] && c==passengerCol[j])
                     valid=false;
             }
 
+            for(int j=0;j<i;j++)
+            {
+                if(r==carRow[j] && c==carCol[j])
+                    valid=false;
+            }
+
             if(valid)
             {
-                boxRow[i]=r;
-                boxCol[i]=c;
+                carRow[i]=r;
+                carCol[i]=c;
             }
+
+            attempts++;
         }
+
+        // If no suitable position was found, put the car off the board
+        if(!valid)
+        {
+            carRow[i]=-1;
+            carCol[i]=-1;
+        }
+
+        carDirection[i]=GetRandInRange(0,4);
+        carOvertaken[i]=false;     
     }
+
+    carsInitialized=true;
 }
+// ============================================================
+// DRAW TAXI
+// ============================================================
+
 void drawTaxi()
 {
     int x=gridX+taxiCol*40;
@@ -318,21 +539,33 @@ void drawTaxi()
 
     DrawRectangle(x+3,y+10,30,12,color);
     DrawRectangle(x+9,y+21,18,8,color);
+
     DrawRectangle(x+12,y+22,5,5,colors[LIGHT_CYAN]);
     DrawRectangle(x+19,y+22,5,5,colors[LIGHT_CYAN]);
+
     DrawCircle(x+10,y+9,5,colors[BLACK]);
     DrawCircle(x+26,y+9,5,colors[BLACK]);
+
     DrawRectangle(x+14,y+29,8,5,colors[BLACK]);
 
     if(carryingPassenger)
         DrawCircle(x+14,y+24,3,colors[BLACK]);
 }
+
+// ============================================================
+//  drawCar
+//
+//  Draws one of the other cars at position (x,y).
+//  To change the car's appearance, modify what's inside here.
+// ============================================================
 void drawCar(int x,int y,float* color)
 {
     DrawRectangle(x+3,y+10,30,12,color);
     DrawRectangle(x+9,y+21,18,8,color);
+
     DrawRectangle(x+12,y+22,5,5,colors[LIGHT_CYAN]);
     DrawRectangle(x+19,y+22,5,5,colors[LIGHT_CYAN]);
+
     DrawCircle(x+10,y+9,5,colors[BLACK]);
     DrawCircle(x+26,y+9,5,colors[BLACK]);
 }
@@ -347,16 +580,28 @@ void drawCars()
 
     for(int i=0;i<carCount;i++)
     {
+        // Do not draw cars that could not get a valid position
+        if(carRow[i]==-1 || carCol[i]==-1)
+            continue;
+
         int x=gridX+carCol[i]*40;
         int y=gridY+carRow[i]*40;
 
         drawCar(x,y,carColors[i%3]);
     }
 }
+
+// ============================================================
+// DRAW TREES AND BOXES
+// ============================================================
+
 void drawObstacles()
 {
     for(int i=0;i<TREE_COUNT;i++)
     {
+        if(treeRow[i]==-1 || treeCol[i]==-1)
+            continue;
+
         int x=gridX+treeCol[i]*40;
         int y=gridY+treeRow[i]*40;
 
@@ -366,32 +611,49 @@ void drawObstacles()
 
     for(int i=0;i<BOX_COUNT;i++)
     {
+        if(boxRow[i]==-1 || boxCol[i]==-1)
+            continue;
+
         int x=gridX+boxCol[i]*40;
         int y=gridY+boxRow[i]*40;
 
         DrawSquare(x+7,y+7,26,colors[ORANGE]);
+
         DrawLine(x+7,y+7,x+33,y+33,2,colors[BLACK]);
         DrawLine(x+7,y+33,x+33,y+7,2,colors[BLACK]);
     }
 }
+
+// ============================================================
+// DRAW PASSENGERS
+// ============================================================
+
 void drawPassengers()
 {
-    for(int i=0;i<3;i++)
+    for(int i=0;i<5;i++)
     {
-        if(passengerRow[i]!=-1)
+        if(passengerRow[i]!=-1 && passengerCol[i]!=-1)
         {
             int x=gridX+passengerCol[i]*40;
             int y=gridY+passengerRow[i]*40;
 
             DrawCircle(x+20,y+29,5,colors[BLACK]);
+
             DrawLine(x+20,y+24,x+20,y+13,2,colors[BLACK]);
+
             DrawLine(x+20,y+20,x+10,y+16,2,colors[BLACK]);
             DrawLine(x+20,y+20,x+30,y+16,2,colors[BLACK]);
+
             DrawLine(x+20,y+13,x+13,y+5,2,colors[BLACK]);
             DrawLine(x+20,y+13,x+27,y+5,2,colors[BLACK]);
         }
     }
 }
+
+// ============================================================
+// DRAW DESTINATION
+// ============================================================
+
 void drawDestination()
 {
     if(destinationActive)
@@ -402,8 +664,17 @@ void drawDestination()
         int y=gridY+destinationRow*40;
 
         DrawSquare(x,y,40,green);
+
+        // Draw a visible marker in the destination cell
+        DrawCircle(x+20,y+20,9,colors[WHITE]);
+        DrawCircle(x+20,y+20,5,green);
     }
 }
+
+// ============================================================
+// TIME DISPLAY
+// ============================================================
+
 string getTimeString()
 {
     int minutes=timeLeft/60;
@@ -423,12 +694,17 @@ string getTimeString()
 
     return result;
 }
+
+// ============================================================
+// SIDE INFORMATION PANEL
+// ============================================================
+
 void drawSidePanel()
 {
     float panelColor[]={0.09,0.08,0.14};
     float yellow[]={1.0,0.85,0.0};
 
-   DrawRectangle(840,20,365,800,panelColor);
+    DrawRectangle(840,20,365,800,panelColor);
 
     DrawString(870,780,"RUSH HOUR",yellow);
 
@@ -443,7 +719,7 @@ void drawSidePanel()
     else
         DrawString(870,535,"Auto mode: OFF",colors[WHITE]);
 
-    DrawString(870,465,gameMessage,yellow);
+    DrawString(870,465,gameMessage, yellow);
 
     DrawString(870,365,"Arrows: drive",colors[WHITE]);
     DrawString(870,330,"Space: pick / drop",colors[WHITE]);
@@ -452,43 +728,44 @@ void drawSidePanel()
 
     DrawString(870,180,"Goal: 100 points",yellow);
 }
+
+// ============================================================
+// TAXI PREVIEW
+// ============================================================
+
 void drawTaxiPreview(int x,int y,float* color)
 {
     DrawRectangle(x+3,y+10,30,12,color);
     DrawRectangle(x+9,y+21,18,8,color);
+
     DrawRectangle(x+12,y+22,5,5,colors[LIGHT_CYAN]);
     DrawRectangle(x+19,y+22,5,5,colors[LIGHT_CYAN]);
+
     DrawCircle(x+10,y+9,5,colors[BLACK]);
     DrawCircle(x+26,y+9,5,colors[BLACK]);
+
     DrawRectangle(x+14,y+29,8,5,colors[BLACK]);
 }
+
+// ============================================================
+// LEADERBOARD
+// ============================================================
+
 void drawLeaderboard()
 {
-    ifstream fin("highscores.txt");
+    loadScores();    // read into arrays of size 5
 
-    DrawString(480,300,"TOP 5 PLAYERS",colors[GREEN]);
+    DrawString(480,650,"TOP 5 PLAYERS",colors[GREEN]);
 
-    int rank=1;
-    int s;
-    string name;
-
-    while(rank<=5 && fin>>s)
+    for(int i=0;i<highCount;i++)
     {
-        getline(fin,name);
-
-        while(name.length()>0 && name[0]==' ')
-            name.erase(0,1);
-
-        DrawString(400,250-(rank-1)*45,
-        Num2Str(rank)+". "+name+" - "+Num2Str(s),colors[WHITE]);
-
-        rank++;
+        DrawString(400,570-i*65,
+                   Num2Str(i+1)+". "+highNames[i]+" - "+Num2Str(highScores[i]),
+                   colors[WHITE]);
     }
 
-    if(rank==1)
-        DrawString(450,240,"No scores yet!",colors[WHITE]);
-
-    fin.close();
+    if(highCount==0)
+        DrawString(450,550,"No scores yet!",colors[WHITE]);
 }
 // ============================================================
 //  GameDisplay
@@ -505,23 +782,34 @@ void GameDisplay()
 {
     glClearColor(0.0,0.0,0.0,1.0);
     glClear(GL_COLOR_BUFFER_BIT);
-        if(showMenu)
+
+    // ==================== MAIN MENU ====================
+
+    if(showMenu && !showLeaderboard)
     {
         DrawString(480,650,"RUSH HOUR",colors[YELLOW]);
         DrawString(480,550,"1. START GAME",colors[WHITE]);
         DrawString(480,480,"2. VIEW LEADERBOARD",colors[WHITE]);
         DrawString(480,410,"3. EXIT",colors[WHITE]);
 
-        if(showLeaderboard)
-        {
-          drawLeaderboard();
-          DrawString(480,100,"Press B to go back",colors[WHITE]);
-        }
+        glutSwapBuffers();
+        return;
+    }
+
+    // ==================== LEADERBOARD ====================
+
+    if(showLeaderboard)
+    {
+        drawLeaderboard();
+        DrawString(480,100,"Press B to go back",colors[WHITE]);
 
         glutSwapBuffers();
         return;
     }
-        if(enteringName)
+
+    // ==================== ENTER PLAYER NAME ====================
+
+    if(enteringName)
     {
         DrawString(400,550,"ENTER YOUR NAME",colors[WHITE]);
         DrawString(400,480,playerName,colors[GREEN]);
@@ -531,37 +819,39 @@ void GameDisplay()
         return;
     }
 
-   if(!taxiSelected)
-{
-    float yellow[]={1.0,0.85,0.0};
+    // ==================== TAXI SELECTION ====================
 
-    DrawString(450,700,"CHOOSE YOUR TAXI",yellow);
-    DrawString(425,640,"Select your ride to start the game",colors[WHITE]);
+    if(!taxiSelected)
+    {
+        float yellow[]={1.0,0.85,0.0};
 
-    // Yellow taxi card
-    DrawRectangle(130,300,270,270,colors[WHITE]);
-    DrawString(195,520,"YELLOW TAXI",colors[BLACK]);
-    drawTaxiPreview(245,420,yellow);
-    DrawString(205,350,"Press Y",colors[BLACK]);
+        DrawString(450,700,"CHOOSE YOUR TAXI",yellow);
+        DrawString(425,640,"Select your ride to start the game",colors[WHITE]);
 
-    // Red taxi card
-    DrawRectangle(480,300,270,270,colors[WHITE]);
-    DrawString(560,520,"RED TAXI",colors[BLACK]);
-    drawTaxiPreview(595,420,colors[RED]);
-    DrawString(555,350,"Press R",colors[BLACK]);
+        DrawRectangle(130,300,270,270,colors[WHITE]);
+        DrawString(195,520,"YELLOW TAXI",colors[BLACK]);
+        drawTaxiPreview(245,420,yellow);
+        DrawString(205,350,"Press Y",colors[BLACK]);
 
-    // Random taxi card
-    DrawRectangle(830,300,270,270,colors[WHITE]);
-    DrawString(895,520,"RANDOM TAXI",colors[BLACK]);
-    drawTaxiPreview(930,420,yellow);
-    drawTaxiPreview(975,420,colors[RED]);
-    DrawString(910,350,"Press X",colors[BLACK]);
+        DrawRectangle(480,300,270,270,colors[WHITE]);
+        DrawString(560,520,"RED TAXI",colors[BLACK]);
+        drawTaxiPreview(595,420,colors[RED]);
+        DrawString(555,350,"Press R",colors[BLACK]);
 
-    DrawString(420,200,"Choose Y, R or X to continue",colors[WHITE]);
+        DrawRectangle(830,300,270,270,colors[WHITE]);
+        DrawString(895,520,"RANDOM TAXI",colors[BLACK]);
+        drawTaxiPreview(930,420,yellow);
+        drawTaxiPreview(975,420,colors[RED]);
+        DrawString(910,350,"Press X",colors[BLACK]);
 
-    glutSwapBuffers();
-    return;
-}
+        DrawString(420,200,"Choose Y, R or X to continue",colors[WHITE]);
+
+        glutSwapBuffers();
+        return;
+    }
+
+    // ==================== DRAW GAME BOARD ====================
+
     for(int i=0;i<20;i++)
     {
         for(int j=0;j<20;j++)
@@ -583,6 +873,8 @@ void GameDisplay()
         }
     }
 
+    // ==================== DRAW GAME OBJECTS ====================
+
     drawObstacles();
     drawPassengers();
     drawDestination();
@@ -590,26 +882,56 @@ void GameDisplay()
     drawTaxi();
     drawSidePanel();
 
+    // ==================== GAME OVER SCREEN ====================
+
     if(gameOver)
-{
-    float background[]={0.03,0.03,0.08};
-    float panel[]={0.12,0.12,0.18};
+    {
+        float background[]={0.03,0.03,0.08};
+        float panel[]={0.12,0.12,0.18};
 
-    DrawRectangle(0,0,1230,840,background);
-    DrawRectangle(280,250,670,340,panel);
+        DrawRectangle(0,0,1230,840,background);
+        DrawRectangle(280,250,670,340,panel);
 
-    if(gameWon)
-        DrawString(490,510,"YOU WIN!",colors[GREEN]);
-    else
-        DrawString(480,510,"GAME OVER!",colors[RED]);
+        if(gameWon)
+            DrawString(490,510,"YOU WIN!",colors[GREEN]);
+        else
+            DrawString(480,510,"GAME OVER!",colors[RED]);
 
-    DrawString(475,430,"Final Score: "+Num2Str(score),colors[WHITE]);
-    DrawString(390,350,"Press M to return to Main Menu",colors[WHITE]);
-}
-
+        DrawString(475,430,"Final Score: "+Num2Str(score),colors[WHITE]);
+        DrawString(390,350,"Press M to return to Main Menu",colors[WHITE]);
+    }
+    // Show everything on screen (do not remove this line)
     glutSwapBuffers();
 }
 
+
+// ============================================================
+// TAXI MOVEMENT
+// ============================================================
+
+// yellow taxi is faster (time between two moves)
+int taxiDelay()
+{
+    if(isYellow)
+        return 80;
+
+    return 160;
+}
+
+// +1 if the car in this box is going the same way
+void checkOvertake(int row,int col,int direction)
+{
+    for(int i=0;i<carCount;i++)
+    {
+        if(carRow[i]==row && carCol[i]==col &&
+           carDirection[i]==direction && !carOvertaken[i])
+        {
+            carOvertaken[i]=true;
+            score+=1;
+            gameMessage="Overtake! +1";
+        }
+    }
+}
 // ============================================================
 //  NonPrintableKeys
 //
@@ -619,10 +941,11 @@ void GameDisplay()
 //  key  -> which key was pressed (e.g. GLUT_KEY_LEFT)
 //  x, y -> mouse position when the key was pressed (pixels)
 // ============================================================
-
-
 void NonPrintableKeys(int key,int x,int y)
 {
+    if(showMenu || enteringName || !taxiSelected || gameOver || autoMode)
+        return;
+
     int newRow=taxiRow;
     int newCol=taxiCol;
 
@@ -635,79 +958,94 @@ void NonPrintableKeys(int key,int x,int y)
     else if(key==GLUT_KEY_LEFT)
         newCol--;
 
+    // wait until the taxi is ready to move again
+    int now=glutGet(GLUT_ELAPSED_TIME);
+
+    if(now-lastMoveTime<taxiDelay())
+        return;
+
+    lastMoveTime=now;
+
+    // Check that the new position is inside the board
     if(newRow>=0 && newRow<20 && newCol>=0 && newCol<20)
     {
-        if(board[newRow][newCol]==0)
-        {
-            bool carFound=false;
-            bool passengerFound=false;
-            bool obstacleFound=isObstacle(newRow,newCol);
-
-            for(int i=0;i<carCount;i++)
-            {
-                if(newRow==carRow[i] && newCol==carCol[i])
-                    carFound=true;
-            }
-
-            for(int i=0;i<3;i++)
-            {
-                if(newRow==passengerRow[i] && newCol==passengerCol[i])
-                    passengerFound=true;
-            }
-
-            if(passengerFound || obstacleFound)
-{
-    // Do not enter passenger or obstacle cell
-}
-else if(carFound)
-            {
-                if(isYellow)
-                    score-=2;
-                else
-                    score-=3;
-            }
-            else
-            {
-                taxiRow=newRow;
-                taxiCol=newCol;
-            }
-        }
-    }
-
-    glutPostRedisplay();
-}
-
-void spawnPassenger(int index)
-{
-    bool valid=false;
-
-    while(!valid)
-    {
-        passengerRow[index]=GetRandInRange(1,18);
-        passengerCol[index]=GetRandInRange(1,18);
-
-        valid=(board[passengerRow[index]][passengerCol[index]]==0 &&
-        hasNearbyRoad(passengerRow[index],passengerCol[index]) &&
-        !isObstacle(passengerRow[index],passengerCol[index]));
-
-        if(passengerRow[index]==taxiRow && passengerCol[index]==taxiCol)
-            valid=false;
-
-        for(int i=0;i<3;i++)
-        {
-            if(i!=index && passengerRow[i]==passengerRow[index] &&
-               passengerCol[i]==passengerCol[index])
-                valid=false;
-        }
+        bool carFound=false;
+        bool passengerFound=false;
+        bool obstacleFound=isObstacle(newRow,newCol);
 
         for(int i=0;i<carCount;i++)
         {
-            if(carRow[i]==passengerRow[index] &&
-               carCol[i]==passengerCol[index])
-                valid=false;
+            if(carRow[i]!=-1 &&
+               carCol[i]!=-1 &&
+               newRow==carRow[i] &&
+               newCol==carCol[i])
+                carFound=true;
+        }
+
+        for(int i=0;i<5;i++)
+        {
+            if(passengerRow[i]!=-1 &&
+               newRow==passengerRow[i] &&
+               newCol==passengerCol[i])
+                passengerFound=true;
+        }
+
+        if(passengerFound)
+        {
+            score-=5;
+            gameMessage="Passenger hit! -5";
+        }
+        else if(obstacleFound)
+        {
+            if(isYellow)
+                score-=4;
+            else
+                score-=2;
+
+            gameMessage="Obstacle hit!";
+        }
+        else if(carFound)
+        {
+            if(isYellow)
+                score-=2;
+            else
+                score-=3;
+
+            gameMessage="Traffic collision!";
+        }
+
+        // stop for a moment after a crash, so it counts once
+        if(passengerFound || obstacleFound || carFound)
+            lastMoveTime=now+400;
+        else if(board[newRow][newCol]==0)
+        {
+            // cars beside the taxi are overtaken
+            // (car directions: 0 = right, 1 = left, 2 = up, 3 = down)
+            if(key==GLUT_KEY_RIGHT || key==GLUT_KEY_LEFT)
+            {
+                int direction=(key==GLUT_KEY_RIGHT) ? 0 : 1;
+                checkOvertake(taxiRow+1,taxiCol,direction);
+                checkOvertake(taxiRow-1,taxiCol,direction);
+            }
+            else
+            {
+                int direction=(key==GLUT_KEY_UP) ? 2 : 3;
+                checkOvertake(taxiRow,taxiCol+1,direction);
+                checkOvertake(taxiRow,taxiCol-1,direction);
+            }
+
+            taxiRow=newRow;
+            taxiCol=newCol;
         }
     }
+
+    glutPostRedisplay();    // redraw the screen after the key press
 }
+
+// ============================================================
+// TAXI SELECTION
+// ============================================================
+
 void selectTaxi(unsigned char key)
 {
     if(key=='y' || key=='Y')
@@ -722,7 +1060,7 @@ void selectTaxi(unsigned char key)
     }
     else if(key=='x' || key=='X')
     {
-        int choice=GetRandInRange(0,1);
+        int choice=GetRandInRange(0,2);
 
         if(choice==0)
             isYellow=true;
@@ -734,6 +1072,61 @@ void selectTaxi(unsigned char key)
 }
 
 // ============================================================
+// DESTINATION GENERATION
+// ============================================================
+
+void generateDestination(int pickupRow,int pickupCol)
+{
+    bool valid=false;
+    int attempts=0;
+
+    destinationActive=false;
+    destinationRow=-1;
+    destinationCol=-1;
+
+    while(!valid && attempts<2000)
+    {
+        int r=GetRandInRange(0,20);   // anywhere on the roads
+        int c=GetRandInRange(0,20);
+
+        valid=(board[r][c]==0 &&
+               !isObstacle(r,c) &&
+               hasFreeRoad(r,c));
+
+        if(r==pickupRow && c==pickupCol)
+            valid=false;
+
+        if(r==taxiRow && c==taxiCol)
+            valid=false;
+
+        for(int i=0;i<5;i++)
+        {
+            if(passengerRow[i]==r &&
+               passengerCol[i]==c)
+                valid=false;
+        }
+
+        for(int i=0;i<carCount;i++)
+        {
+            if(carRow[i]==r && carCol[i]==c)
+                valid=false;
+        }
+
+        if(valid)
+        {
+            destinationRow=r;
+            destinationCol=c;
+            destinationActive=true;
+        }
+
+        attempts++;
+    }
+
+    if(!destinationActive)
+        gameMessage="No destination found. Try again!";
+}
+
+// ============================================================
 //  PrintableKeys
 //
 //  Called automatically when a regular key (a letter, number,
@@ -742,34 +1135,61 @@ void selectTaxi(unsigned char key)
 //  key  -> ASCII code of the key pressed
 //  x, y -> mouse position when the key was pressed (pixels)
 // ============================================================
-
 void PrintableKeys(unsigned char key,int x,int y)
 {
-        if(showMenu)
+    // MAIN MENU
+    if(showMenu)
     {
-        if(key=='1')
-{
-    showMenu=false;
-    showLeaderboard=false;
-    enteringName=true;
-    playerName="";
-}
-        else if(key=='2')
+        if(showLeaderboard)
         {
-            showLeaderboard=true;
+            if(key=='b' || key=='B')
+                showLeaderboard=false;
         }
-        else if(key=='3')
+        else
         {
-            exit(0);
-        }
-        else if(key=='b' || key=='B')
-        {
-            showLeaderboard=false;
+            if(key=='1')
+            {
+                showMenu=false;
+                showLeaderboard=false;
+
+                playerName="";
+                taxiSelected=false;
+                enteringName=false;
+
+                score=0;
+                timeLeft=180;
+                deliveredCount=0;
+                scoreSaved=false;
+                gameOver=false;
+                gameWon=false;
+                carryingPassenger=false;
+                destinationActive=false;
+                            autoMode=false;
+
+                taxiRow=19;
+                taxiCol=0;
+
+                gameMessage="Pick up a passenger!";
+            }
+            else if(key=='2')
+            {
+                showLeaderboard=true;
+            }
+            else if(key=='3')
+            {
+                delete[] carRow;         // free memory
+                delete[] carCol;
+                delete[] carDirection;
+                delete[] carOvertaken;
+                exit(0);
+            }
         }
 
         glutPostRedisplay();
         return;
     }
+
+    // PLAYER NAME
     if(enteringName)
     {
         if(key==13 && playerName.length()>0)
@@ -787,191 +1207,562 @@ void PrintableKeys(unsigned char key,int x,int y)
 
         glutPostRedisplay();
         return;
-    }    
-    if(gameOver)
-{
-    if(key=='m' || key=='M')
-        resetGame();
+    }
 
-    glutPostRedisplay();
-    return;
-}
-if(!taxiSelected)
-{
-    selectTaxi(key);
-    glutPostRedisplay();
-    return;
-}
-    // Pick up passenger using SPACE
-    if(key==32 && carryingPassenger==false)
+    // GAME OVER
+    if(gameOver)
     {
-        for(int i=0;i<3;i++)
+        if(key=='m' || key=='M')
+            resetGame();
+
+        glutPostRedisplay();
+        return;
+    }
+
+    // TAXI SELECTION
+    if(!taxiSelected)
+    {
+        selectTaxi(key);
+
+        if(taxiSelected)
+        {
+            enteringName=true;
+            playerName="";
+        }
+
+        glutPostRedisplay();
+        return;
+    }
+
+    // ESCAPE
+    if(key==27)
+    {
+        gameOver=true;
+        glutPostRedisplay();
+        return;
+    }
+
+    // AUTO MODE
+    if(key=='a' || key=='A')
+    {
+        autoMode=!autoMode;
+
+        if(autoMode)
+            gameMessage="Auto mode ON";
+        else
+            gameMessage="Auto mode OFF";
+    }
+
+    // PICK UP PASSENGER
+    if(key==32 && !carryingPassenger)
+    {
+        for(int i=0;i<5;i++)
         {
             if(passengerRow[i]!=-1)
             {
-                int distance=abs(taxiRow-passengerRow[i])+abs(taxiCol-passengerCol[i]);
+                int distance=abs(taxiRow-passengerRow[i])+
+                             abs(taxiCol-passengerCol[i]);
 
                 if(distance==1)
                 {
-                    passengerIndex=i;
+                    int pickupRow=passengerRow[i];
+                    int pickupCol=passengerCol[i];
+
                     passengerRow[i]=-1;
                     passengerCol[i]=-1;
+
                     carryingPassenger=true;
                     gameMessage="Deliver passenger!";
 
-                    bool valid=false;
+                    generateDestination(pickupRow,pickupCol);
 
-                    while(!valid)
+                    if(!destinationActive)
                     {
-                        destinationRow=GetRandInRange(0,19);
-                        destinationCol=GetRandInRange(0,19);
-
-                        valid=(board[destinationRow][destinationCol]==0 &&
-       hasNearbyRoad(destinationRow,destinationCol) &&
-       !isObstacle(destinationRow,destinationCol));
-
-                        if(destinationRow==taxiRow && destinationCol==taxiCol)
-                            valid=false;
-
-                        // Check passenger positions
-                        for(int j=0;j<3;j++)
-                        {
-                            if(passengerRow[j]==destinationRow && passengerCol[j]==destinationCol)
-                                valid=false;
-                        }
-
-                        // Check car positions
+                        carryingPassenger=false;
+                        passengerRow[i]=pickupRow;
+                        passengerCol[i]=pickupCol;
+                    }
+                    else
+                    {
+                        // allow new overtake points, keep 3 passengers
                         for(int j=0;j<carCount;j++)
-                        {
-                            if(carRow[j]==destinationRow && carCol[j]==destinationCol)
-                                valid=false;
-                        }
+                            carOvertaken[j]=false;
+
+                        clearVisited();
+
+                        if(countPassengers()<3)
+                            spawnPassenger(freeSlot());
                     }
 
-                    destinationActive=true;
                     break;
                 }
             }
         }
     }
 
-    // Drop passenger at destination
-    else if(key==32 && carryingPassenger==true)
+    // DROP PASSENGER
+    else if(key==32 && carryingPassenger)
     {
-        if(taxiRow==destinationRow && taxiCol==destinationCol)
+        if(destinationActive &&
+           taxiRow==destinationRow &&
+           taxiCol==destinationCol)
         {
-            score=score+10;
-            carryingPassenger=false;
+            score+=10;
             deliveredCount++;
-            gameMessage="Passenger delivered!";
+
+            carryingPassenger=false;
             destinationActive=false;
+
             destinationRow=-1;
             destinationCol=-1;
-            spawnPassenger(passengerIndex);
+
+            gameMessage="Passenger delivered!";
+
+            spawnPassenger(freeSlot());   
+            clearVisited();
         }
     }
 
-    // Press Escape to close game
-    if(key==27)
+    glutPostRedisplay();    // redraw the screen after the key press
+}
+// ==================== SAVE SCORE ====================
+
+// read highscores.txt into the arrays
+void loadScores()
+{
+    highCount=0;
+
+    ifstream fin("highscores.txt");
+
+    while(highCount<5 && fin>>highScores[highCount])
     {
-        exit(0);
+        getline(fin,highNames[highCount]);
+
+        while(highNames[highCount].length()>0 && highNames[highCount][0]==' ')
+            highNames[highCount].erase(0,1);
+
+        highCount++;
     }
 
-    glutPostRedisplay();
+    fin.close();
 }
 
 void saveScore()
 {
-    string names[6];
-    int scores[6];
-    int count=0;
+    if(playerName.length()==0)
+        return;
 
-    ifstream fin("highscores.txt");
+    loadScores();
 
-    while(count<5 && fin>>scores[count])
+    // find the place of the new score
+    int position=0;
+
+    while(position<highCount && highScores[position]>=score)
+        position++;
+
+    if(position==5)
+        return;            // not in the top 5
+
+    if(highCount<5)
+        highCount++;
+
+    // move lower scores down (the lowest one is removed)
+    for(int i=highCount-1;i>position;i--)
     {
-        getline(fin,names[count]);
-
-        while(names[count].length()>0 && names[count][0]==' ')
-            names[count].erase(0,1);
-
-        count++;
+        highScores[i]=highScores[i-1];
+        highNames[i]=highNames[i-1];
     }
 
-    fin.close();
-
-    scores[count]=score;
-    names[count]=playerName;
-    count++;
-
-    // Sort scores from highest to lowest
-    for(int i=0;i<count-1;i++)
-    {
-        for(int j=i+1;j<count;j++)
-        {
-            if(scores[j]>scores[i])
-            {
-                int temp=scores[i];
-                scores[i]=scores[j];
-                scores[j]=temp;
-
-                string tempName=names[i];
-                names[i]=names[j];
-                names[j]=tempName;
-            }
-        }
-    }
+    highScores[position]=score;
+    highNames[position]=playerName;
 
     ofstream fout("highscores.txt");
 
-    for(int i=0;i<count && i<5;i++)
+    for(int i=0;i<highCount;i++)
     {
-        fout<<scores[i]<<" "<<names[i]<<endl;
+        fout<<highScores[i]<<" "<<highNames[i]<<endl;
     }
 
     fout.close();
 }
+
+
+// ==================== ADD TRAFFIC CAR ====================
+
+void addTrafficCar()
+{
+    int newRow=-1;
+    int newCol=-1;
+    bool valid=false;
+
+    // Find an empty road cell for the new car
+    for(int attempts=0;attempts<2000 && !valid;attempts++)
+    {
+        int r=GetRandInRange(0,20);
+        int c=GetRandInRange(0,20);
+
+      valid=(board[r][c]==0 &&
+       !isObstacle(r,c) &&
+       isMainRoad(r,c));
+
+        if(r==taxiRow && c==taxiCol)
+            valid=false;
+
+        if(destinationActive &&
+           r==destinationRow && c==destinationCol)
+            valid=false;
+
+        for(int i=0;i<5;i++)
+        {
+            if(r==passengerRow[i] && c==passengerCol[i])
+                valid=false;
+        }
+
+        for(int i=0;i<carCount;i++)
+        {
+            if(r==carRow[i] && c==carCol[i])
+                valid=false;
+        }
+
+        if(valid)
+        {
+            newRow=r;
+            newCol=c;
+        }
+    }
+
+    if(!valid)
+        return;
+
+    // Make larger arrays for the extra car
+    int* newCarRow=new int[carCount+1];
+    int* newCarCol=new int[carCount+1];
+    int* newCarDirection=new int[carCount+1];
+    bool* newCarOvertaken=new bool[carCount+1];  
+
+    for(int i=0;i<carCount;i++)
+    {
+        newCarRow[i]=carRow[i];
+        newCarCol[i]=carCol[i];
+        newCarDirection[i]=carDirection[i];
+        newCarOvertaken[i]=carOvertaken[i];
+    }
+
+    newCarRow[carCount]=newRow;
+    newCarCol[carCount]=newCol;
+    newCarDirection[carCount]=GetRandInRange(0,4);
+    newCarOvertaken[carCount]=false;
+
+    delete[] carRow;
+    delete[] carCol;
+    delete[] carDirection;
+    delete[] carOvertaken;
+
+    carRow=newCarRow;
+    carCol=newCarCol;
+    carDirection=newCarDirection;
+    carOvertaken=newCarOvertaken;
+
+    carCount++;
+}
+
+
+// ==================== AUTOMATIC TAXI MOVEMENT ====================
+
+// forget the visited boxes when there is a new target
+void clearVisited()
+{
+    for(int i=0;i<20;i++)
+        for(int j=0;j<20;j++)
+            visited[i][j]=0;
+}
+
+bool findNextMove(int targetRow,int targetCol,int &nextRow,int &nextCol)
+{
+    int queueRow[400];
+    int queueCol[400];
+
+    bool visitedBFS[20][20]={false};
+    int firstStepRow[20][20];
+    int firstStepCol[20][20];
+
+    int front=0;
+    int rear=0;
+
+    int rowChange[4]={1,-1,0,0};
+    int colChange[4]={0,0,1,-1};
+
+    queueRow[rear]=taxiRow;
+    queueCol[rear]=taxiCol;
+    rear++;
+
+    visitedBFS[taxiRow][taxiCol]=true;
+
+    while(front<rear)
+    {
+        int currentRow=queueRow[front];
+        int currentCol=queueCol[front];
+        front++;
+
+       if(carryingPassenger &&
+   currentRow==targetRow && currentCol==targetCol)
+{
+    nextRow=firstStepRow[currentRow][currentCol];
+    nextCol=firstStepCol[currentRow][currentCol];
+    return true;
+}
+
+if(!carryingPassenger &&
+   abs(currentRow-targetRow)+abs(currentCol-targetCol)==1)
+{
+    nextRow=firstStepRow[currentRow][currentCol];
+    nextCol=firstStepCol[currentRow][currentCol];
+    return true;
+}
+
+        for(int i=0;i<4;i++)
+        {
+            int r=currentRow+rowChange[i];
+            int c=currentCol+colChange[i];
+
+            if(r<0 || r>=20 || c<0 || c>=20)
+                continue;
+
+            if(visitedBFS[r][c])
+                continue;
+
+            if(board[r][c]!=0 || isObstacle(r,c))
+                continue;
+
+            bool blocked=false;
+
+            for(int j=0;j<carCount;j++)
+            {
+                if(carRow[j]==r && carCol[j]==c)
+                    blocked=true;
+            }
+
+            for(int j=0;j<5;j++)
+            {
+                if(passengerRow[j]==r && passengerCol[j]==c)
+                    blocked=true;
+            }
+
+            if(blocked)
+                continue;
+
+            visitedBFS[r][c]=true;
+
+            if(currentRow==taxiRow && currentCol==taxiCol)
+            {
+                firstStepRow[r][c]=r;
+                firstStepCol[r][c]=c;
+            }
+            else
+            {
+                firstStepRow[r][c]=firstStepRow[currentRow][currentCol];
+                firstStepCol[r][c]=firstStepCol[currentRow][currentCol];
+            }
+
+            queueRow[rear]=r;
+            queueCol[rear]=c;
+            rear++;
+        }
+    }
+
+    return false;
+}
+
+
+void autoDrive()
+{
+    if(!autoMode || gameOver || !taxiSelected)
+        return;
+
+    if(glutGet(GLUT_ELAPSED_TIME)-lastMoveTime<taxiDelay())
+        return;
+
+    lastMoveTime=glutGet(GLUT_ELAPSED_TIME);
+
+    int targetRow=-1;
+    int targetCol=-1;
+
+    // Find nearest passenger
+    if(!carryingPassenger)
+    {
+        int nearest=-1;
+        int shortestDistance=1000;
+
+        for(int i=0;i<5;i++)
+        {
+            if(passengerRow[i]!=-1)
+            {
+                int distance=abs(taxiRow-passengerRow[i])+
+                             abs(taxiCol-passengerCol[i]);
+
+                if(distance<shortestDistance)
+                {
+                    shortestDistance=distance;
+                    nearest=i;
+                }
+            }
+        }
+
+        if(nearest==-1)
+            return;
+
+        if(shortestDistance==1)
+        {
+            int pickupRow=passengerRow[nearest];
+            int pickupCol=passengerCol[nearest];
+
+            passengerRow[nearest]=-1;
+            passengerCol[nearest]=-1;
+
+            carryingPassenger=true;
+
+            generateDestination(pickupRow,pickupCol);
+
+            if(!destinationActive)
+            {
+                carryingPassenger=false;
+                passengerRow[nearest]=pickupRow;
+                passengerCol[nearest]=pickupCol;
+                return;
+            }
+
+            for(int j=0;j<carCount;j++)
+                carOvertaken[j]=false;
+
+            clearVisited();
+
+            if(countPassengers()<3)
+                spawnPassenger(freeSlot());
+
+            gameMessage="Deliver passenger!";
+            return;
+        }
+
+        targetRow=passengerRow[nearest];
+        targetCol=passengerCol[nearest];
+    }
+    else
+    {
+        targetRow=destinationRow;
+        targetCol=destinationCol;
+
+        if(taxiRow==targetRow && taxiCol==targetCol)
+        {
+            score+=10;
+            deliveredCount++;
+
+            carryingPassenger=false;
+            destinationActive=false;
+
+            destinationRow=-1;
+            destinationCol=-1;
+
+            spawnPassenger(freeSlot());
+            clearVisited();
+
+            gameMessage="Passenger delivered!";
+            return;
+        }
+    }
+
+    // Find shortest route using BFS
+    int nextRow=-1;
+    int nextCol=-1;
+
+  if(findNextMove(targetRow,targetCol,nextRow,nextCol))
+{
+    if(nextRow==taxiRow)        // moving right or left
+    {
+        int direction=(nextCol>taxiCol) ? 0 : 1;
+        checkOvertake(taxiRow+1,taxiCol,direction);
+        checkOvertake(taxiRow-1,taxiCol,direction);
+    }
+    else                        // moving up or down
+    {
+        int direction=(nextRow>taxiRow) ? 2 : 3;
+        checkOvertake(taxiRow,taxiCol+1,direction);
+        checkOvertake(taxiRow,taxiCol-1,direction);
+    }
+
+    taxiRow=nextRow;
+    taxiCol=nextCol;
+    visited[taxiRow][taxiCol]++;
+}
+}
+
+
+
+// ==================== RESET GAME ====================
+
 void resetGame()
 {
     score=0;
     timeLeft=180;
     timerCount=0;
 
-    taxiRow=19;
-    taxiCol=0;
-
+    deliveredCount=0;
     carryingPassenger=false;
-    destinationActive=false;
+
     destinationRow=-1;
     destinationCol=-1;
-    passengerIndex=-1;
+    destinationActive=false;
 
-    deliveredCount=0;
     gameOver=false;
     gameWon=false;
     scoreSaved=false;
+
     autoMode=false;
 
-    for(int i=0;i<carCount;i++)
-        carHitTaxi[i]=false;
-
-    initializeBoard();
-    initializePassengers();
-    initializeObstacles();
-    initializeCars();
+    taxiRow=19;
+    taxiCol=0;
 
     taxiSelected=false;
     enteringName=false;
-    showLeaderboard=false;
+
     showMenu=true;
+    showLeaderboard=false;
+
+    playerName="Player";
+
+    carMoveInterval=16;
+    clearVisited();       
+    carMoveCounter=0;
+
+    // Return to the original three cars
+    delete[] carRow;
+    delete[] carCol;
+    delete[] carDirection;
+    delete[] carOvertaken;
+
+    carCount=3;
+
+    carRow=new int[carCount];
+    carCol=new int[carCount];
+    carDirection=new int[carCount];
+    carOvertaken=new bool[carCount];
+
+    carsInitialized=false;
 
     gameMessage="Pick up a passenger!";
+
+    // Generate a fresh city
+    initializeBoard();
+    initializeObstacles();
+    initializePassengers();
+    initializeCars();
 }
+
+
 // ============================================================
 //  Timer
 //
-//  Called automatically at a regular interval (every 100 ms
-//  by default, which is about 10 times per second).
+//  Called automatically at a regular interval (every 50 ms,
+//  which is about 20 times per second).
 //
 //  Use this function to:
 //    - Move objects automatically
@@ -982,14 +1773,29 @@ void resetGame()
 //  Do NOT remove the glutTimerFunc call at the bottom –
 //  it schedules the next Timer call.
 // ============================================================
-// ============================================================
-void Timer(int unused)
+void Timer(int value)
 {
-    if(taxiSelected && !gameOver)
+    if(gameOver)
     {
+        gameWon=(score>=100);
+
+        if(!scoreSaved)
+        {
+            saveScore();
+            scoreSaved=true;
+        }
+
+        glutPostRedisplay();
+        glutTimerFunc(50,Timer,0);
+        return;
+    }
+
+    if(!showMenu && !enteringName && taxiSelected)
+    {
+        // twenty timer calls equal approximately one second
         timerCount++;
 
-        if(timerCount>=4)
+        if(timerCount>=20)
         {
             timeLeft--;
             timerCount=0;
@@ -1001,154 +1807,115 @@ void Timer(int unused)
             gameOver=true;
         }
 
-        if(score>=100)
-        {
-            gameOver=true;
-            gameWon=true;
-        }
-    }
+        // Increase traffic after every two deliveries
+        int nextDelivery=2+(carCount-3)*2;
 
-   if(gameOver)
-{
-    if(gameWon)
-        gameMessage="You won!";
-    else
-        gameMessage="Time is up!";
-
-    if(!scoreSaved)
+        if(deliveredCount>=nextDelivery)
         {
-            saveScore();
-            scoreSaved=true;
+            int oldCarCount=carCount;
+
+            addTrafficCar();
+
+            if(carCount>oldCarCount && carMoveInterval>1)
+                carMoveInterval--;
         }
 
-        glutPostRedisplay();
-        glutTimerFunc(250,Timer,0);
-        return;
-    }
+        // Move traffic cars at a controlled speed
+        carMoveCounter++;
 
-    for(int i=0;i<carCount;i++)
-    {
-        int nextRow=carRow[i];
-        int nextCol=carCol[i];
-
-        if(carDirection[i]==0)
-            nextCol++;
-        else if(carDirection[i]==1)
-            nextCol--;
-        else if(carDirection[i]==2)
-            nextRow++;
-        else if(carDirection[i]==3)
-            nextRow--;
-
-        bool freeCell=true;
-
-        if(nextRow<0 || nextRow>=20 || nextCol<0 || nextCol>=20)
-            freeCell=false;
-        else if(board[nextRow][nextCol]!=0)
-            freeCell=false;
-        else if(isObstacle(nextRow,nextCol))
-            freeCell=false;
-
-        if(nextRow==taxiRow && nextCol==taxiCol)
+        if(carMoveCounter>=carMoveInterval)
         {
-            freeCell=false;
+            carMoveCounter=0;
 
-            if(!carHitTaxi[i])
+            for(int i=0;i<carCount;i++)
             {
-                if(isYellow)
-                    score-=2;
-                else
-                    score-=3;
+                if(carRow[i]==-1 || carCol[i]==-1)
+                    continue;
 
-                carHitTaxi[i]=true;
-            }
-        }
-        else
-            carHitTaxi[i]=false;
+                // find all the directions this car can go
+                int possibleDirections[4];
+                int possibleCount=0;
 
-        for(int j=0;j<carCount;j++)
-        {
-            if(i!=j && nextRow==carRow[j] && nextCol==carCol[j])
-                freeCell=false;
-        }
-
-        for(int j=0;j<3;j++)
-        {
-            if(nextRow==passengerRow[j] && nextCol==passengerCol[j])
-                freeCell=false;
-        }
-
-        if(destinationActive && nextRow==destinationRow && nextCol==destinationCol)
-            freeCell=false;
-
-       if(freeCell)
-{
-    if(carRow[i]==taxiRow && carCol[i]!=taxiCol)
-    {
-        if((carDirection[i]==0 && taxiCol>carCol[i]) ||
-           (carDirection[i]==1 && taxiCol<carCol[i]) ||
-           (carDirection[i]==2 && taxiRow>carRow[i]) ||
-           (carDirection[i]==3 && taxiRow<carRow[i]))
-        {
-            score++;
-        }
-    }
-
-    carRow[i]=nextRow;
-    carCol[i]=nextCol;
-}
-        else
-        {
-            int newDirection=GetRandInRange(0,3);
-
-            for(int j=0;j<4;j++)
-            {
-                int r=carRow[i];
-                int c=carCol[i];
-
-                if(newDirection==0)
-                    c++;
-                else if(newDirection==1)
-                    c--;
-                else if(newDirection==2)
-                    r++;
-                else
-                    r--;
-
-                if(r>=0 && r<20 && c>=0 && c<20 && board[r][c]==0 && !isObstacle(r,c))
+                for(int direction=0;direction<4;direction++)
                 {
-                    bool occupied=false;
+                    int newRow=carRow[i];
+                    int newCol=carCol[i];
 
-                    for(int k=0;k<carCount;k++)
+                    if(direction==0)
+                        newCol++;
+                    else if(direction==1)
+                        newCol--;
+                    else if(direction==2)
+                        newRow++;
+                    else if(direction==3)
+                        newRow--;
+
+                    bool valid=(newRow>=0 && newRow<20 &&
+                                newCol>=0 && newCol<20 &&
+                                board[newRow][newCol]==0 &&
+                                !isObstacle(newRow,newCol));
+
+                    if(newRow==taxiRow && newCol==taxiCol)
+                        valid=false;
+
+                    if(destinationActive &&
+                       newRow==destinationRow &&
+                       newCol==destinationCol)
+                        valid=false;
+
+                    for(int j=0;j<5;j++)
                     {
-                        if(k!=i && r==carRow[k] && c==carCol[k])
-                            occupied=true;
+                        if(passengerRow[j]==newRow &&
+                           passengerCol[j]==newCol)
+                            valid=false;
                     }
 
-                    for(int k=0;k<3;k++)
+                    for(int j=0;j<carCount;j++)
                     {
-                        if(r==passengerRow[k] && c==passengerCol[k])
-                            occupied=true;
+                        if(j!=i &&
+                           carRow[j]==newRow &&
+                           carCol[j]==newCol)
+                            valid=false;
                     }
 
-                    if(destinationActive && r==destinationRow && c==destinationCol)
-                        occupied=true;
-
-                    if(!occupied && !(r==taxiRow && c==taxiCol))
-                    {
-                        carDirection[i]=newDirection;
-                        break;
-                    }
+                    if(valid)
+                        possibleDirections[possibleCount++]=direction;
                 }
 
-                newDirection=(newDirection+1)%4;
+                if(possibleCount>0)
+                {
+                    // go straight if possible, but turn sometimes
+                    bool straight=false;
+
+                    for(int k=0;k<possibleCount;k++)
+                        if(possibleDirections[k]==carDirection[i])
+                            straight=true;
+
+                    if(!straight || GetRandInRange(0,5)==0)
+                        carDirection[i]=possibleDirections[GetRandInRange(0,possibleCount)];
+
+                    if(carDirection[i]==0)
+                        carCol[i]++;
+                    else if(carDirection[i]==1)
+                        carCol[i]--;
+                    else if(carDirection[i]==2)
+                        carRow[i]++;
+                    else
+                        carRow[i]--;
+                }
             }
         }
+
+        // Automatic taxi movement
+        if(autoMode)
+            autoDrive();
     }
 
-    glutTimerFunc(250,Timer,0);
-    glutPostRedisplay();
+    glutPostRedisplay();    // redraw the screen after each timer tick
+    glutTimerFunc(50,Timer,0);
 }
+
+
 // ============================================================
 //  MouseMoved
 //
@@ -1204,7 +1971,7 @@ void MouseClicked(int button, int state, int x, int y) {
 
 
 // ============================================================
-//  main
+//  main 
 //
 //  This is where the program starts.
 //  It sets up the window and registers all the callback
@@ -1215,14 +1982,18 @@ void MouseClicked(int button, int state, int x, int y) {
 // ============================================================
 int main(int argc, char* argv[]) {
 
-    int windowWidth=1230;
+    int windowWidth  = 1230;
     int windowHeight = 840;
+   
 
     InitRandomizer();                              // seed the random number generator
     initializeBoard();
-    initializeCars();
     initializeObstacles();
     initializePassengers();
+    initializeCars();
+
+    
+
     glutInit(&argc, argv);                         // initialize the graphics library
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);  // use double-buffering for smooth animation
     glutInitWindowPosition(50, 50);                // position of the window on screen
@@ -1237,11 +2008,11 @@ int main(int argc, char* argv[]) {
     glutMouseFunc(MouseClicked);            // mouse button clicks
     glutPassiveMotionFunc(MouseMoved);      // mouse movement (no button held)
     glutMotionFunc(MousePressedAndMoved);   // mouse movement (button held down)
-    glutTimerFunc(250,Timer,0);          // start the timer (fires every 100 ms)
+    glutTimerFunc(50, Timer, 0);          
 
     // Hand control to the library – it will call our functions as needed.
     // This line never returns.
     glutMainLoop();
 
     return 0;
-}
+}    
