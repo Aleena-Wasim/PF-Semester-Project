@@ -1777,7 +1777,7 @@ void resetGame()
 //  Do NOT remove the glutTimerFunc call at the bottom –
 //  it schedules the next Timer call.
 // ============================================================
-void Timer(int value)
+void Timer(int unused)
 {
     if(gameOver)
     {
